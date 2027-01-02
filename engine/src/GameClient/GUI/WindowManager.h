@@ -132,7 +132,7 @@ public:
 	// an instant hide re-applies the remembered mode first
 	void hideBackground(bool instant);
 	// WindowManager::update with the elapsed time already measured (the caller owns the clock).
-	void update(int elapsedMs);
+	void update(int elapsedMs, bool enhancedPacing = false);
 
 	Apt &apt() { return *m_apt; }
 	ShellServices &services() { return m_services; }
@@ -241,7 +241,7 @@ public:
 	bool hasAptPath(int level, const std::string &path);
 	// lane MENUWORK-1: a member (_x, _y, _xscale ...) of the clip at `path` (as setAptVisible's paths)
 	bool setAptMember(int level, const std::string &path, const std::string &name, const AptValue &value, std::string *error = nullptr);
-	// lane MENUWORK-1: the text the text field at `path` shows (as a script's assignment to its `text`); false when the path is not a text field
+	// lane MENUWORK-1: the text the text field at `path` shows (as setAptVisible's paths; as a script's assignment to its `text`); false: no text field there
 	bool setAptFieldText(int level, const std::string &path, const std::string &text, std::string *error = nullptr);
 
 	// ---- text -------------------------------------------------------------------------------------------------
@@ -483,6 +483,7 @@ private:
 	static std::string movieNameOf(const std::string &file);
 	static std::string skipLevelPrefix(const std::string &path); // BfmeSkipLevelPrefix.cpp
 	AptSpriteInst *levelRoot(int index);
+	AptCharacterInst *aptPart(int level, const std::string &path, std::string *error = nullptr); // setAptVisible's paths
 
 	AptFileSource &m_source;
 	ShellServices &m_services;
