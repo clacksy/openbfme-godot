@@ -44,8 +44,8 @@ struct BannerRig
 		const auto script = program(movie, [](Asm &a) {
 			a.defineFunction("AddBanner", { "slot", "flag", "glow" }, [](Asm &) {});
 			a.defineFunction("SetBannerXOffset", { "slot", "offset" }, [](Asm &f) {
-				f.pushString("FSCommand:BannerTest::Sent").getStringVar("slot").opU8(APT_OP_GETURL2, 0);
-				f.pushString("FSCommand:BannerTest::Sent").getStringVar("offset").opU8(APT_OP_GETURL2, 0);
+				f.pushString("FSCommand:BannerTest::Sent").getStringVar("slot").op(APT_OP_GETURL2);
+				f.pushString("FSCommand:BannerTest::Sent").getStringVar("offset").op(APT_OP_GETURL2);
 			});
 		});
 		movie.setRootFrames({ { movie.addActionItem(script) } });
