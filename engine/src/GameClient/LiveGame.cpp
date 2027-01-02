@@ -14,6 +14,7 @@
 #include "GameLogic/AI/WeaponCommands.h"
 #include "GameLogic/BuildAssistantSell.h"
 #include "GameLogic/Object/PartitionManager.h"
+#include "GameLogic/Map/LogicBridge.h"
 #include "GameLogic/HeroSystem.h"
 #include "Common/PlayerScience.h"
 #include "Common/Science.h"
@@ -50,6 +51,7 @@
 #include "Common/BfmeGame.h"
 #include "Libraries/WWVegas/WW3D2/assetmgr.h"
 
+#include <algorithm>
 #include <chrono>
 #include <stdexcept>
 
@@ -403,6 +405,9 @@ bool LiveGame::load(const Options &options, std::string *error)
 	// lane BFME2MODE-0: the edition is the mounted data's (BFME2 1.06 alone under OPENBFME_EDITION=bfme2), never an option
 	m_logic->setEdition(isBfme2Data(m_fs) ? GameEdition::BFME2_106 : GameEdition::RotWK201);
 	m_logic->economy().initAllCommandPoints();
+	// BFME1 has no TerrainResourceManager (EconomySettings): without a grid it holds nothing, and the state hash, which a network game takes on every frame,
+	// has no cells to read
+	if (!isBfme1Data(m_fs))
 	{
 		PathfinderResourceTerrain resourceTerrain;
 		if (!resourceTerrain.build(m_fs, m_terrain, m_map.heightMap, m_map.chunks, error))
@@ -447,7 +452,8 @@ bool LiveGame::load(const Options &options, std::string *error)
 	m_shroud = std::make_unique<ShroudManager>(*m_logic);
 	m_shroud->init(m_vision.partitionCellSize, m_vision.unlookPersistFrames);
 	m_logic->taint().init(m_vision.partitionCellSize); // lane TAINTAREA-1: GameLogic::init RW 0x62CFEF (the same GameData cell size, RW 0xAD5660)
-	m_logic->setPartitionCellSize(m_vision.partitionCellSize); // MAP_SWITCH_BORDER: the resource grid's cell size at a switch (GlobalData + 0xD4, RW 0x680E9B)
+	// MAP_SWITCH_BORDER: the resource grid's cell size at a switch (GlobalData + 0xD4, RW 0x680E9B); BFME1 has no such grid
+	m_logic->setPartitionCellSize(isBfme1Data(m_fs) ? 0.0f : m_vision.partitionCellSize);
 	m_shroud->setDisplayLevels(m_vision.clearAlpha, m_vision.fogAlpha, m_vision.shroudAlpha);
 	m_shroud->setDisplayed(options.start != nullptr || options.campaign); // playable single-player maps retain unexplored shroud; bare viewers opt out
 	{
@@ -561,6 +567,13 @@ bool LiveGame::load(const Options &options, std::string *error)
 		m_logic->missionObjectives().installList(m_world.mapObjectives());
 	}
 	const auto t0 = std::chrono::steady_clock::now();
+	if (std::any_of(m_classified.drawables.begin(), m_classified.drawables.end(), [](const MapObjectDrawable &d) { return d.info && d.info->isBridge; }))
+	{
+		if (!loadBridgeTemplates(m_fs, *m_logic, error))
+		{
+			return false;
+		}
+	}
 	progress(30); // the map's objects (RW 0x62FE02 ff)
 	m_report.loop = MapObjectLoop::create(*m_logic, m_map, m_classified, [](Object &obj, const MapObjectDrawable &d) { DrawableManager::applyPlacement(obj, d); });
 	m_report.secondsLoop = secondsSince(t0);
@@ -1655,6 +1668,29 @@ LiveGame::Report LiveGame::report() const
 		}
 	}
 	return r;
+}
+
+bool LiveGame::loadBridgeTemplates(ArchiveFileSystem &fs, GameLogic &logic, std::string *error)
+{
+	RoadTypeIndex roads; // a bridge's towers, scaffolds and damage effects: its Bridge block in roads.ini
+	std::string roadsError;
+	if (!TerrainRoads::load(fs, roads, &roadsError))
+	{
+		if (!isBfme1Data(fs))
+		{
+			if (error)
+			{
+				*error = std::move(roadsError);
+			}
+			return false;
+		}
+		// BFME1 maintenance freeze (S-5017, docs/BFME1.md): BFME1's Bridge field table (Open-BFME-1 0x01114BF0) has the same 22 rows,
+		// but report under S-5017 and continue without bridge templates rather than failing load if a BFME1 mount lacks or fails roads.ini.
+		logic.noteStop("[S-5017] BFME1 bridge templates: " + roadsError);
+		return true;
+	}
+	logic.bridges().setTemplates(roads);
+	return true;
 }
 
 // ---- lane ONLINE-3: the observer's view (retail PlayerList::observeNextPlayer RW 0x6A8D2B) --------------------------------------------------

@@ -164,6 +164,7 @@
 #include "GameLogic/LivingWorld/StlportAlgorithm.h"
 #include "GameLogic/ScriptEngine/ScriptConditions.h"
 #include "GameLogic/ScriptEngine/ScriptEngine.h"
+#include "GameLogic/ScriptEngine/ScriptEngineEditionRules.h"
 #include "GameLogic/SimMath.h"
 
 #include <map>
@@ -243,36 +244,6 @@ std::int32_t framesOf(const ScriptActionRec &a, bool seconds)
 {
 	const std::int32_t n = param(a, 1).intValue;
 	return seconds ? (std::int32_t)((std::uint32_t)n * (std::uint32_t)LOGICFRAMES_PER_SECOND) : n;
-}
-
-// RW 0x771F49 groupIdle for a script's group (see the header)
-void scriptGroupIdle(const std::vector<Object *> &group, CommandSourceType source)
-{
-	for (Object *o : group)
-	{
-		if (AIUpdateInterface *ai = o->getAIUpdateInterface())
-		{
-			ai->aiIdle(source);
-		}
-		else if (ContainModuleInterface *c = o->getContain())
-		{
-			if (const ContainModuleInterface::ContainedItemsList *items = c->getContainedItemsList())
-			{
-				const std::vector<Object *> passengers(items->begin(), items->end());
-				for (Object *p : passengers)
-				{
-					if (p && p->getAIUpdateInterface())
-					{
-						p->getAIUpdateInterface()->aiIdle(source); // RW 0x771F28
-					}
-				}
-			}
-		}
-		if (SpawnBehaviorInterface *s = SpawnBehaviorInterface::of(*o))
-		{
-			s->orderSlavesToGoIdle(source); // RW 0x68C3A3 slot 8
-		}
-	}
 }
 
 // RW 0x7C6B82 / 0x7C6C2B: the status on the object, and on every member of a horde's list
@@ -524,7 +495,7 @@ bool commandButtonIsReady(const CommandButton &b, Object &o)
 }
 
 // Object::canUseCommandButton (RW 0x692A75): a button with a power needs the object's module for it (RW 0x68C26D); then the object's command set must hold
-// this very button in one of its 33 slots (RW 0x69156B / RW 0x71EFA2, RW 0x80C837 bound 0x21, a pointer compare); no command set: false
+// this very button in one of its 33 slots (RW 0x69156B / RW 0x71EFA2, RW 0x80C837 bound 0x21, BFME2 32, a pointer compare); no command set: false
 bool objectCanUseCommandButton(const Object &o, const CommandButton &b)
 {
 	if (!b.m_specialPowerName.empty())
@@ -536,7 +507,7 @@ bool objectCanUseCommandButton(const Object &o, const CommandButton &b)
 		}
 	}
 	const CommandSet *set = TheCommandStore ? TheCommandStore->findCommandSet(o.getCommandSetName()) : nullptr;
-	for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i)
+	for (int i = 0; set && i < ScriptEngineEditionRules::commandSetSlots(o.logic().edition()); ++i)
 	{
 		if (set->getCommandButton(i) == &b)
 		{
@@ -823,7 +794,7 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 	{
 		if (Team *t = ScriptConditions::team(engine, param(a, 0).stringValue)) // RW 0x7C1704
 		{
-			scriptGroupIdle(teamAIGroup(*t), CMD_FROM_SCRIPT);
+			AIGroup::idleObjects(logic, teamAIGroup(*t), CMD_FROM_SCRIPT); // RW 0x771F49
 			engine.setSequentialTimer(INVALID_ID, t->getID(), framesOf(a, endsWith(name, "SECONDS")));
 		}
 		return true;
@@ -1784,7 +1755,7 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			for (Object *m : members)
 			{
 				const CommandSet *set = TheCommandStore->findCommandSet(m->getCommandSetName()); // RW 0x69156B / RW 0x71EFA2
-				for (int i = 0; set && !source && i < CommandSet::MAX_BUTTONS; ++i)            // RW 0x80C837, bound 0x21
+				for (int i = 0; set && !source && i < ScriptEngineEditionRules::commandSetSlots(logic.edition()); ++i) // RW 0x80C837
 				{
 					const CommandButton *b = set->getCommandButton(i);
 					source = b && b->m_command == btn->m_command ? m : nullptr;
@@ -1844,7 +1815,7 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 		}
 		const CommandSet *set = TheCommandStore ? TheCommandStore->findCommandSet(o->getCommandSetName()) : nullptr; // RW 0x69156B / 0x71EFA2
 		const std::string &ability = param(a, 1).stringValue;
-		for (int i = 0; set && i < CommandSet::MAX_BUTTONS; ++i) // RW 0x80C837, bound 0x21
+		for (int i = 0; set && i < ScriptEngineEditionRules::commandSetSlots(logic.edition()); ++i) // RW 0x80C837
 		{
 			const CommandButton *b = set->getCommandButton(i);
 			if (!b || b->m_name.empty() || b->m_name != ability)
@@ -1967,7 +1938,7 @@ bool ScriptActions::executeOrderAction(ScriptEngine &engine, const ScriptActionR
 			}
 			const CommandSet *set = TheCommandStore->findCommandSet(o->getCommandSetName()); // RW 0x69156B / 0x71EFA2
 			bool found = false;
-			for (int i = 0; set && i < CommandSet::MAX_BUTTONS && !found; ++i) // RW 0x80C837, bound 0x21
+			for (int i = 0; set && i < ScriptEngineEditionRules::commandSetSlots(logic.edition()) && !found; ++i) // RW 0x80C837
 			{
 				found = set->getCommandButton(i) == b;
 			}

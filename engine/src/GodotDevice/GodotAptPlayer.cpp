@@ -8,6 +8,7 @@
 #include "Common/GameEdition.h"
 #include <godot_cpp/classes/input.hpp>
 #include "GodotDevice/GodotVideoStream.h"
+#include "Common/BfmeGame.h"
 #include "GameClient/GUI/PlatformIcons.h"
 #include "GameClient/CameraSettings.h"
 #include "GameNetwork/Transport.h"
@@ -30,6 +31,7 @@
 #include <godot_cpp/classes/shader_material.hpp>
 #include "GameClient/FontSubstitution.h"
 #include "GameClient/GdiFontMetrics.h"
+#include "GameClient/GUI/AptEditionRules.h"
 #include "GameClient/GUI/AptGadgetLayer.h"
 #include "GameClient/GUI/AptScreens/AptScreenFactories.h"
 #include "GameClient/GUI/AptScreens/AptSimpleScreens.h"
@@ -969,6 +971,11 @@ struct AptMenuPlayer::Impl
 				px.resize((int64_t)entry.rgba.size());
 				memcpy(px.ptrw(), entry.rgba.data(), entry.rgba.size());
 				Ref<godot::Image> image = godot::Image::create_from_data(entry.width, entry.height, false, godot::Image::FORMAT_RGBA8, px);
+				// BFME1's four army pictures leave their alpha unused: 0 throughout. No other picture of BFME1 1.03 does
+				if (bfme1Mounted() && AsciiStringUtil::compareNoCase(img->filename, "AptComponents_002.tga") == 0 && image->is_invisible())
+				{
+					image->convert(godot::Image::FORMAT_RGB8);
+				}
 				Ref<ImageTexture> texture = ImageTexture::create_from_image(image);
 				it = godotTextures.emplace(key, texture).first;
 				if (!rawFile)
@@ -1886,6 +1893,7 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 		seed = (std::int64_t)(Time::get_singleton()->get_ticks_msec() & 0x7FFFFFFF); // ZH SkirmishGameInfo::setSeed(GetTickCount()) at lobby entry
 	}
 	sm->sink.seed = (std::uint32_t)seed;
+	sm->environment.edition = isBfme2Data(*fs->archive_fs()) ? GameEdition::BFME2_106 : GameEdition::RotWK201; // as LiveGame sets the battles' (GameLogic::setEdition)
 	sm->environment.gameText = sm->text.get();
 	sm->environment.skirmish = &sm->setup;
 	sm->environment.newGame = &sm->sink;
@@ -1909,6 +1917,10 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 		sm->deviceUnverified.insert(SkirmishPreferences::unverified());
 	}
 	sm->environment.services = &sm->services;
+	for (const std::string &line : AptEditionRules::stopLines())
+	{
+		sm->deviceUnverified.insert(line);
+	}
 	// lane UI-2: Options.ini in the user data folder (OptionPreferences); a missing file is no entries (the first run). The soft particle setting
 	// takes effect at once (FX-3's project setting).
 	sm->environment.optionsFile = toNative(default_options_path());
@@ -1928,6 +1940,7 @@ Dictionary AptMenuPlayer::boot_shell(const Ref<RetailFileSystem> &fs, Object *wo
 		UtilityFunctions::print("SHELL Options.ini: ", toGodot(key), " is now ", toGodot(std::string(now)), " (", toGodot(sm->options.get(now)), ")");
 	}
 	sm->environment.options = &sm->options;
+	sm->environment.availableLinearCampaigns = world->object_world()->linearCampaigns().availableNames(); // EDITION-1: value snapshot; survives RetailObjectWorld::reloadState()
 	// lane CAMPSAVE-1: GlobalData::applyOptionPreferences (RW 0x641DED -> RW 0x6E5E16): TheGlobalData + 0xAF5 = Options.ini's BCU compared with "true" by
 	// _strcmpi (a missing key: false)
 	sm->environment.bonusCampaignUnlocked = sm->options.has("BCU") && AsciiStringUtil::compareNoCase(sm->options.get("BCU"), "true") == 0;
@@ -3573,6 +3586,7 @@ Dictionary AptMenuPlayer::lobby_state()
 		d["team"] = (int64_t)s.teamNumber;
 		d["start"] = (int64_t)s.startPos;
 		d["handicap"] = (int64_t)s.handicap; // lane OWNERFIX-2
+		d["preorder"] = s.isPreorder;
 		d["name"] = s.isOccupied() ? toGodot(u16ToUtf8(s.name)) : String();
 		slots.push_back(d);
 	}
@@ -3606,7 +3620,7 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 		if (AptMessageBox *box = lan->messageBox())
 		{
 			box->hide(true);
-			sm.wm->invokeCallback("_level" + std::to_string(box->level()) + ".MessageBox_OnButton" + toNative(String(spec["box"])), "");
+			sm.wm->invokeCallback(box->buttonCommand(toNative(String(spec["box"]))), "");
 			out["ok"] = true;
 		}
 		else
@@ -3617,7 +3631,7 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 	}
 	if (lan && spec.has("join_row"))
 	{
-		// LanLobby::CustomGamesList: the row's selection, then the Join button (AptLanLobby::OnJoinGameBttn)
+		// LanLobby::CustomGamesList: the row's selection, then the Join button (AptLanLobby::OnJoinGameBttn; BFME1's has another name)
 		GameWindow *list = lan->gamesList();
 		if (!list)
 		{
@@ -3625,7 +3639,7 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 			return out;
 		}
 		GadgetListBoxSetSelected(list, (int)(int64_t)spec["join_row"]);
-		sm.wm->invokeCallback("AptLanLobby::OnJoinGameBttn", "");
+		sm.wm->invokeCallback(bfme1Mounted() ? "AptLanLobby::JoinGameButtonPressed" : "AptLanLobby::OnJoinGameBttn", "");
 		out["ok"] = errors.is_empty();
 		return out;
 	}
@@ -3641,7 +3655,7 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 		AptMessageBox *box = screen->ruleBox();
 		if (box && box->type() != AptMessageBox::TYPE_NONE)
 		{
-			sm.wm->invokeCallback("_level" + std::to_string(box->level()) + ".MessageBox_OnButton" + toNative(String(spec["box"])), "");
+			sm.wm->invokeCallback(box->buttonCommand(toNative(String(spec["box"]))), "");
 			out["ok"] = true;
 			out["box_type_after"] = (int64_t)box->type();
 		}
@@ -3844,6 +3858,17 @@ Dictionary AptMenuPlayer::lobby_apply(const Dictionary &spec)
 			if (!screen->strategicMode() || !screen->pickStartRegion(slot, (int)(int64_t)sd["start_region"]))
 			{
 				errors.push_back(toGodot("slot " + std::to_string(slot) + ": the start region " + std::to_string((int)(int64_t)sd["start_region"]) + " cannot be picked"));
+			}
+		}
+		if (sd.has("preorder"))
+		{
+			if (sd["preorder"].get_type() != Variant::BOOL)
+			{
+				errors.push_back(toGodot("slot " + std::to_string(slot) + ": preorder must be a bool"));
+			}
+			else if (!screen->setSlotPreorder(slot, (bool)sd["preorder"]))
+			{
+				errors.push_back(toGodot("slot " + std::to_string(slot) + ": preorder could not be set"));
 			}
 		}
 		if (sd.has("hero"))
@@ -4090,7 +4115,7 @@ int AptMenuPlayer::tick(double delta)
 	{
 		// WindowManager::update (retail 0x0046E850): pending pop / loads, focus, the movies, the gadget layer, the screens' updates, the tooltip.
 		// Rebuild the APT render list / canvas only when the movie actually stepped, window/APT state mutated, or gadgets / tooltips are active.
-		m->shell->wm->update(ms);
+		m->shell->wm->update(ms, m->shell->options.simulationProfile() == SimulationProfile::Uber);
 		// Track the last *movie update* with the front end still shown.
 		// Several updates can run without a canvas render before the pop.
 		if (m->shell->wm->backgroundMode() == 1)
@@ -6053,6 +6078,8 @@ Array AptMenuPlayer::list_buttons(int level)
 		if (b->hitBounds(hb))
 		{
 			d["hit_bounds"] = Rect2(hb[0], hb[1], hb[2] - hb[0], hb[3] - hb[1]); // stage
+			// BFME1's games list has buttons whose hit area does not lie on their own picture
+			d["reachable"] = m->A()->input().hitTestButtons((hb[0] + hb[2]) / 2, (hb[1] + hb[3]) / 2) == b;
 		}
 		d["bounds"] = [&]() {
 			float ax = 1e30f, ay = 1e30f, bx = -1e30f, by = -1e30f;
@@ -7526,7 +7553,7 @@ Dictionary AptMenuPlayer::banner_ui(const Dictionary &request)
 			b.glowObj = toNative(d.get("glow", ""));
 			banners.push_back(b);
 		}
-		sm.banner = std::make_unique<AptBannerUI>(*sm.wm, *sm.shell, std::move(banners));
+		sm.banner = std::make_unique<AptBannerUI>(*sm.wm, *sm.shell, std::move(banners), sm.environment.edition);
 		if (sm.banner->level() < 0)
 		{
 			sm.banner.reset();
@@ -9072,7 +9099,7 @@ Dictionary AptMenuPlayer::online_apply(const Dictionary &spec)
 		if (AptMessageBox *box = screen->messageBox())
 		{
 			box->hide(true);
-			sm.wm->invokeCallback("_level" + std::to_string(box->level()) + ".MessageBox_OnButton" + toNative(String(spec["box"])), "");
+			sm.wm->invokeCallback(box->buttonCommand(toNative(String(spec["box"]))), "");
 		}
 		else
 		{
@@ -10329,7 +10356,8 @@ Dictionary AptMenuPlayer::set_game_records(const String &text)
 	ShellMode &sm = *m->shell;
 	const CharString utf8 = text.utf8();
 	std::vector<std::string> rejected;
-	sm.records = GameRecords::load(std::string(utf8.get_data(), (std::size_t)utf8.length()), &rejected);
+	sm.records = GameRecords::ofGame(GameRecords::load(std::string(utf8.get_data(), (std::size_t)utf8.length()), &rejected),
+		sm.environment.fileSystem && isBfme1Data(*sm.environment.fileSystem));
 	sm.hubCtx.records = &sm.records;
 	sm.hubCtx.recordsProblem = rejected.empty() ? std::string() : std::to_string(rejected.size()) + " line(s) refused, the first: " + rejected.front();
 	sm.environment.onlineHub = &sm.hubCtx;
