@@ -49,20 +49,17 @@ const ThingTemplate::Nugget *nugget(const ThingTemplate &thing, const std::strin
 }
 } // namespace
 
-TEST_CASE("Batch E: all eleven non-Horde modules have registered runtimes")
+TEST_CASE("Batch E: all twelve modules have registered runtimes")
 {
 	BatchEWorld world;
-	const std::array<const char *, 11> names = { "AssistedTargetingUpdate", "AutoFindHealingUpdate", "BoneFXDamage", "BoneFXUpdate", "CallHelpOnDamage",
-		"CreateCrateDie", "FloatUpdate", "HeightDieUpdate", "PreorderCreate", "RadiusDecalUpdate", "SpecialPowerCompletionDie" };
+	const std::array<const char *, 12> names = { "AssistedTargetingUpdate", "AutoFindHealingUpdate", "BoneFXDamage", "BoneFXUpdate", "CallHelpOnDamage",
+		"CreateCrateDie", "FloatUpdate", "HeightDieUpdate", "HordeTransportContainDamage", "PreorderCreate", "RadiusDecalUpdate", "SpecialPowerCompletionDie" };
 	for (const char *name : names)
 	{
 		const ModuleFactory::ModuleTemplate *module = world.modules.findModuleTemplate(name, MODULETYPE_BEHAVIOR);
 		REQUIRE(module != nullptr);
 		CHECK(module->portedModule == true);
 	}
-	const ModuleFactory::ModuleTemplate *horde = world.modules.findModuleTemplate("HordeTransportContainDamage", MODULETYPE_BEHAVIOR);
-	REQUIRE(horde != nullptr);
-	CHECK(horde->portedModule == false);
 }
 
 TEST_CASE("Batch E: module field tables parse and CrateData overrides preserve their base")
