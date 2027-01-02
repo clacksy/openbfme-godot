@@ -7,6 +7,7 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "Common/Thing/KindOfTokens.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
 #include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/WeaponState.h"
@@ -234,8 +235,8 @@ AIGroup::FormationVerdict AIGroup::formationManager(const Coord3D &pos, bool add
 // RW 0x774C6D .. 0x774D04 (ZH AIGroup::groupMoveToPosition's "delay mood checks so the unit can restealth"): a player-source order to a unit with the
 // CAN_STEALTH status (0x12) whose AI auto-acquires (module data + 0x1C != 0) but not while stealthed (bit 1), that is not invisible (RW 0x68FC2F), STEALTHED
 // (0xF) or DETECTED (0x11) and has a StealthUpdate (RW 0x68FBD3) draws GetGameLogicRandomValue(0, LOGICFRAMES_PER_SECOND) at AIGroup.cpp 0x874 and sets the
-// AI's next mood check (RW 0x662E01) to frame + draw + StealthDelay (module data + 8)
-void AIGroup::delayMoodCheckForStealth(Object &obj, AIUpdateInterface &ai)
+// AI's next mood check (RW 0x662E01) to frame + draw + StealthDelay (module data + 8). RW 0x771FA8 .. 0x772036 (groupIdle) is the same with the draw at 0x9F6
+void AIGroup::delayMoodCheckForStealth(GameLogic &logic, Object &obj, AIUpdateInterface &ai, int line)
 {
 	static const int kCanStealth = ObjectTemplateInfoBuilder::objectStatusIndex("CAN_STEALTH");
 	static const int kStealthed = ObjectTemplateInfoBuilder::objectStatusIndex("STEALTHED");
@@ -258,8 +259,8 @@ void AIGroup::delayMoodCheckForStealth(Object &obj, AIUpdateInterface &ai)
 		return;
 	}
 	const unsigned delay = stealth->data()->m_stealthDelay;
-	const unsigned draw = (unsigned)m_logic.random().getValue(0, kLogicFramesPerSecond, "AIGroup.cpp", 0x874);
-	ai.setNextMoodCheckTime(m_logic.getFrame() + draw + delay); // RW 0x774CF0 .. 0x774CFB: 32-bit adds
+	const unsigned draw = (unsigned)logic.random().getValue(0, kLogicFramesPerSecond, "AIGroup.cpp", line);
+	ai.setNextMoodCheckTime(logic.getFrame() + draw + delay); // RW 0x774CF0 .. 0x774CFB: 32-bit adds
 }
 
 void AIGroup::groupMoveToPosition(const Coord3D &posIn, bool addWaypoint, CommandSourceType source, bool haveFinalAngle, float finalAngle, bool attackMove)
@@ -369,20 +370,19 @@ void AIGroup::groupMoveToPosition(const Coord3D &posIn, bool addWaypoint, Comman
 		AIUpdateInterface *ai = o->getAIUpdateInterface();
 		if (source == CMD_FROM_PLAYER && !managed)
 		{
-			delayMoodCheckForStealth(*o, *ai);
+			delayMoodCheckForStealth(m_logic, *o, *ai, 0x874);
 		}
 		if (!addWaypoint)
 		{
 			if (haveFinalAngle)
 			{
-				Coord3D taken;
-				if (ai->aiMoveToPositionAndOrientate(dest, finalAngle, source, &taken) && attackMove)
+				if (attackMove)
 				{
-					// RW 0x94E72B's per-object step sends an attack-move (RW 0x770CA5, range 0x7FFFFFFF) when the formation order's attack flag is set
-					// (BFME2 MoveToFormationGroupOrder::rva00547E5C, RVA 0x547E5C: aiAttackMoveToPositionAndFaceDirection instead of the plain move). The port runs it as
-					// the accepted oriented move plus its attack-move toward the installed (clipped) goal; a refused member keeps its earlier intent.
-					// The native attack-move-and-face state and the formation attack-team routing (S-4463) are not ported
-					ai->armAttackMove(taken, source);
+					ai->aiAttackMoveToPositionAndFaceDirection(dest, finalAngle, source); // RW 0x94E72B -> 0x770CA5, unlimited shots
+				}
+				else
+				{
+					ai->aiMoveToPositionAndOrientate(dest, finalAngle, source);
 				}
 			}
 			else
@@ -441,20 +441,16 @@ void AIGroup::groupMoveToFormationSlots(const std::vector<FormationSlotGoal> &sl
 		accepted.push_back(AcceptedSlot{ o, ai, clampWaypointPosition(slot.position), slot.exact });
 	}
 	// Pass 2: issue each member's oriented move (and attack-move when flagged; RW 0x94E72B / BFME2 0x947E5C).
-	// aiMoveToPositionAndOrientate executes acceptCommand(...) once per member.
+	// The order itself executes acceptCommand(...) once per member.
 	for (const AcceptedSlot &entry : accepted)
 	{
-		Coord3D taken;
-		if (entry.exact ? entry.ai->aiMoveToPlace(entry.dest, finalAngle, source, &taken) : entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source, &taken))
+		// Enhanced, a battalion of a battle line (`exact`): the same order at the very place it got
+		const bool taken = entry.exact ? entry.ai->aiMoveToPlace(entry.dest, finalAngle, source, attackMove)
+		                 : attackMove  ? entry.ai->aiAttackMoveToPositionAndFaceDirection(entry.dest, finalAngle, source)
+		                               : entry.ai->aiMoveToPositionAndOrientate(entry.dest, finalAngle, source);
+		if (taken && source == CMD_FROM_PLAYER)
 		{
-			if (source == CMD_FROM_PLAYER)
-			{
-				delayMoodCheckForStealth(*entry.obj, *entry.ai);
-			}
-			if (attackMove)
-			{
-				entry.ai->armAttackMove(taken, source);
-			}
+			delayMoodCheckForStealth(m_logic, *entry.obj, *entry.ai, 0x874);
 		}
 	}
 }
@@ -509,15 +505,12 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 				pf.updateGoalAngle(adapter, &p, heading, LAYER_GROUND);
 				if (adapter.isKindOf(PK_HORDE))
 				{
-					ai->aiMoveToPosition(p, source);
+					attackMove ? (void)ai->aiAttackMoveToPosition(p, source) : ai->aiMoveToPosition(p, source);
 				}
-				else
+				else // it stops as its place was reserved
 				{
-					ai->aiMoveToPositionAndOrientate(p, pf.goalAngle(o->getID()), source); // it stops as its place was reserved
-				}
-				if (attackMove)
-				{
-					ai->armAttackMove(ai->stateMachine().goalPosition());
+					const float angle = pf.goalAngle(o->getID());
+					(void)(attackMove ? ai->aiAttackMoveToPositionAndFaceDirection(p, angle, source) : ai->aiMoveToPositionAndOrientate(p, angle, source));
 				}
 				continue;
 			}
@@ -538,10 +531,13 @@ void AIGroup::planningMoveToPosition(const Coord3D &pos, bool attackMove, Comman
 			dest = p;
 		}
 		// RW 0x94DF1B: the order's attack flag (+ 0x24) picks the attack-move (RW 0x696266(dest, 0x7FFFFFFF, 0)), else aiMoveToPosition(dest, 0) (RW 0x66C4CA)
-		ai->aiMoveToPosition(dest, source);
 		if (attackMove)
 		{
-			ai->armAttackMove(ai->stateMachine().goalPosition()); // the port's attack-move (lane COMBAT-1, S-328)
+			ai->aiAttackMoveToPosition(dest, source);
+		}
+		else
+		{
+			ai->aiMoveToPosition(dest, source);
 		}
 	}
 }
@@ -617,17 +613,59 @@ void AIGroup::groupScatter(CommandSourceType source)
 	}
 }
 
-void AIGroup::groupIdle(CommandSourceType source)
+bool AIGroup::canJoin(const Object &obj)
 {
-	for (Object *o : m_members)
+	static const int kGroupable[] = { KindOfTokens::indexOf("STRUCTURE"), KindOfTokens::indexOf("SPELL_BOOK"), KindOfTokens::indexOf("ALWAYS_SELECTABLE") };
+	if (obj.getAIUpdateInterface())
 	{
-		if (o->isDestroyed())
+		return true;
+	}
+	for (int kind : kGroupable)
+	{
+		if (kind >= 0 && obj.isKindOf((unsigned)kind))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// RW 0x771F49 .. 0x772087 / BFME2 0x76FC23 (the same code), per member: its AI idles (RW 0x5E821A), and after a player's order the next mood check waits for
+// the unit to stealth again (RW 0x771FA8 .. 0x772036); a member without an AI idles what it contains (contain vslot 0x110, callback RW 0x771F28); then its
+// spawner's slaves idle (RW 0x68C3A3, slot 8). Not ported: the byte a player's order sets in the AI (+ 0x3CC, RW 0x771F97; S-326)
+void AIGroup::idleObjects(GameLogic &logic, const std::vector<Object *> &members, CommandSourceType source)
+{
+	for (Object *o : members)
+	{
+		if (!o || o->isDestroyed())
 		{
 			continue;
 		}
 		if (AIUpdateInterface *ai = o->getAIUpdateInterface())
 		{
 			ai->aiIdle(source);
+			if (source == CMD_FROM_PLAYER)
+			{
+				delayMoodCheckForStealth(logic, *o, *ai, 0x9F6);
+			}
+		}
+		else if (ContainModuleInterface *contain = o->getContain())
+		{
+			if (const ContainModuleInterface::ContainedItemsList *items = contain->getContainedItemsList())
+			{
+				const std::vector<Object *> passengers(items->begin(), items->end());
+				for (Object *p : passengers)
+				{
+					if (p && p->getAIUpdateInterface())
+					{
+						p->getAIUpdateInterface()->aiIdle(source); // RW 0x771F28
+					}
+				}
+			}
+		}
+		if (SpawnBehaviorInterface *spawner = SpawnBehaviorInterface::of(*o))
+		{
+			spawner->orderSlavesToGoIdle(source);
 		}
 	}
 }
@@ -642,8 +680,7 @@ const char *AIGroup::forceAttackStopLine()
 		"SpawnBehaviorInterface slot 4 (RW 0x863807), the contain module's "
 		"weapon lock pass-through (Object::setWeaponLock / releaseWeaponLock, contain slots 0x168 / 0x16C) and the AI hook of the lock, the object form's "
 		"reserved-id branch (victim id 99999999 with the GameData flag + 0xBC: TerrainLogic RW 0x68449B makes a real object of the terrain prop at the click "
-		"and attacks it), the outside-the-playable-area refusal (Object + 0x458 bit 3 is never set); INFERENCE: PartitionFilterPossibleToAttack of the "
-		"ContinueAttackRange search is the non-forced canAttackObject";
+		"and attacks it), the outside-the-playable-area refusal (Object + 0x458 bit 3 is never set)";
 }
 
 bool AIGroup::isIdle() const
@@ -729,23 +766,18 @@ void AIGroup::groupAttackMoveToPosition(const Coord3D &pos, int maxShots, Comman
 			return; // the group marched; RW 0x774E2F's tail does not run
 		}
 	}
-	// NOT PORTED (follow-up): RW 0x774E96 .. 0x774ED8 gives each member with an AI aiAttackMoveToPosition(pos, maxShots, source) (RW 0x696266) when
-	// Object::isAbleToAttack (RW 0x691269), else aiMoveToPosition(pos, source) (RW 0x66C4CA); the port keeps lane COMBAT-1's group attack-move here
-	groupMoveToPosition(pos, false, source, false, 0.0f, true);
+	// RW 0x774E96 .. 0x774ED8: every member gets the point itself
 	for (Object *o : m_members)
 	{
 		if (AIUpdateInterface *ai = o->getAIUpdateInterface())
 		{
-			ai->armAttackMove(ai->stateMachine().goalPosition(), source);
-			if (maxShots != 0x7FFFFFFF)
+			if (o->isAbleToAttack()) // RW 0x691269
 			{
-				if (ObjectWeapons *w = o->getWeapons())
-				{
-					if (Weapon *cur = w->currentWeapon())
-					{
-						cur->setMaxShotCount(maxShots);
-					}
-				}
+				ai->aiAttackMoveToPosition(pos, source, maxShots);
+			}
+			else
+			{
+				ai->aiMoveToPosition(pos, source);
 			}
 		}
 	}
@@ -974,6 +1006,11 @@ void AIGroup::cohereMoveSpeed(bool withLeader)
 
 void AIGroup::clearTemporarySpeedCaps()
 {
+	// Enhanced's battle lines cap a group's speed in every edition (AICommands::battleLineMove) and count on the next order to free it
+	if (!CombatEditionRules::ordersMatchAndFreeGroupSpeeds(m_logic.edition()) && !m_logic.uber())
+	{
+		return;
+	}
 	for (Object *o : m_members)
 	{
 		AIUpdateInterface *ai = o->getAIUpdateInterface();

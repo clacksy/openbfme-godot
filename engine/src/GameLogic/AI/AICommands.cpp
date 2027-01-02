@@ -14,8 +14,11 @@
 #include "GameLogic/AI/AIWorld.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Combat/CombatEditionRules.h"
 #include "GameLogic/Combat/CombatNames.h"
+#include "GameLogic/Combat/ObjectWeapons.h"
 #include "GameLogic/Object/Object.h"
+#include "GameLogic/PlayerCommands.h"
 
 #include <algorithm>
 #include <cmath>
@@ -76,7 +79,8 @@ void AICommands::registerHandlers(GameLogicDispatch &d)
 	d.registerHandler(MSG_DO_MOVE_AND_ORIENTATE_OBJECTTO, kLane, [this](GameLogic &l, const GameMessage &m) { return moveAndOrientate(l, m); });
 }
 
-// RW 0x6AAB85 / 0x76ED16: the player's selection as a group, the objects the player does not control removed (and the ones that are gone)
+// RW 0x6AAB85 / 0x76ED16: the player's selection as a group: Squad::getLiveObjects (RW 0x8DB103) leaves out the objects that are gone and those that are not
+// selectable now (RW 0x68DE58: a dying one, an UNSELECTABLE one; they stay in the selection), then the ones the player does not control go
 std::vector<ObjectID> AICommands::selection(GameLogic &logic, int playerIndex)
 {
 	std::vector<ObjectID> out;
@@ -88,7 +92,7 @@ std::vector<ObjectID> AICommands::selection(GameLogic &logic, int playerIndex)
 	for (ObjectID id : player->selection())
 	{
 		const Object *o = logic.findObjectByID(id);
-		if (o && !o->isDestroyed() && o->getControllingPlayer() == player)
+		if (o && PlayerCommands::isSelectable(*o) && o->getControllingPlayer() == player) // isSelectable: not a destroyed one either
 		{
 			out.push_back(id);
 		}
@@ -126,7 +130,10 @@ bool AICommands::move(GameLogic &logic, const GameMessage &m)
 			group.planningMoveToPosition(dest->location, type == MSG_DO_ATTACKMOVETO, CMD_FROM_PLAYER);
 			if (type == MSG_DO_ATTACKMOVETO)
 			{
-				group.cohereMoveSpeed(false); // RW 0x77AAEB .. 0x77AAEE, after either move order
+				if (CombatEditionRules::ordersMatchAndFreeGroupSpeeds(logic.edition()))
+				{
+					group.cohereMoveSpeed(false); // RW 0x77AAEB .. 0x77AAEE, after either move order; BFME2 1.06 has no such step (BFME2 0x778584)
+				}
 			}
 			else
 			{
@@ -138,7 +145,10 @@ bool AICommands::move(GameLogic &logic, const GameMessage &m)
 		{
 			// lane PORT-13: RW 0x77AAE6 -> AIGroup::groupAttackMoveToPosition (RW 0x774E2F) when PlanningModeEnabled (+ 0x11CA) is false
 			group.groupAttackMoveToPosition(dest->location, 0x7FFFFFFF, CMD_FROM_PLAYER);
-			group.cohereMoveSpeed(false); // RW 0x77AAEE, the group's speed matching without a leader
+			if (CombatEditionRules::ordersMatchAndFreeGroupSpeeds(logic.edition()))
+			{
+				group.cohereMoveSpeed(false); // RW 0x77AAEE, the group's speed matching without a leader; not in BFME2 1.06 (BFME2 0x778596)
+			}
 		}
 		else
 		{
@@ -229,8 +239,18 @@ bool AICommands::stop(GameLogic &logic, const GameMessage &m)
 		++m_stats.rejected;
 		return false;
 	}
-	AIGroup group(logic, selection(logic, m.getPlayerIndex()));
-	group.groupIdle(CMD_FROM_PLAYER);
+	std::vector<Object *> group; // RW 0x77ABF7: also the buildings without an AI that AIGroup's members leave out
+	for (ObjectID id : selection(logic, m.getPlayerIndex()))
+	{
+		Object *o = logic.findObjectByID(id);
+		if (!o || !AIGroup::canJoin(*o))
+		{
+			continue;
+		}
+		ObjectWeapons::releaseObjectWeaponLock(*o, LOCKED_TEMPORARILY); // RW 0x77AC14 -> 0x76FB64(1)
+		group.push_back(o);
+	}
+	AIGroup::idleObjects(logic, group, CMD_FROM_PLAYER); // RW 0x77AC1C
 	++m_stats.stops;
 	return true;
 }

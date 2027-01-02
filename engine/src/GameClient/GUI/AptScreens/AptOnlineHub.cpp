@@ -167,6 +167,11 @@ void AptOnlineHub::loadPage(const std::string &name)
 			"QUICK MATCH (left): choose a size and army, then JOIN GAME. TOURNAMENTS (right): double-click one.");
 		m_qmUp = true;
 		registerQuickMatch();
+		if (m_shell.m_bfme1)
+		{
+			return;
+		}
+		m_panelUp = true;
 		showPanel(true);
 		if (PlatformApiClient *p = m_shell.environment().onlineHub ? m_shell.environment().onlineHub->platform : nullptr)
 		{
@@ -193,6 +198,7 @@ void AptOnlineHub::unloadPage(const std::string &name)
 		}
 		unregisterQuickMatch();
 		showPanel(false);
+		m_panelUp = false;
 		m_qmUp = false;
 	}
 }
@@ -595,6 +601,10 @@ bool AptOnlineHub::lobbyEvent(const OnlineLobbyClient::Event &e)
 		{
 			m_room.nextJoin = now() + kJoinRetryMs; // the host has not made the room yet
 			return true;
+		}
+		if (e.code == "started" && (e.request == "slot" || e.request == "ready") && m_room.phase == Room::Phase::InRoom)
+		{
+			return true; // the host's start was quicker than this player's choices: the START comes with the next poll
 		}
 		if (e.request == "poll" && e.code == "transport")
 		{
