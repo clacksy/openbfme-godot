@@ -657,6 +657,8 @@ TEST_CASE("perf1 bench: 4-player skirmish (medium computer players, 20 game minu
 // Re-measured on main c9ae5d67 + the change with OPENBFME_PERF1_REGEN=1.
 // pin: the same rule on top of the pool update and fix/replacement-soldiers (above): it still leaves main's vector at frame 623; the big battle and the allied blob are
 // main's. Re-measured on main 51f7c283 + the change with OPENBFME_PERF1_REGEN=1.
+// pin: the same rule on main 1f6d7dcc, whose changes (above) play another skirmish: it now leaves main's vector at frame 602 and differs in 5398 frames; the big battle
+// and the allied blob are main's. Re-measured on main 1f6d7dcc + the change with OPENBFME_PERF1_REGEN=1.
 TEST_CASE("perf1: the big battle (400 frames) and a 4-player AI skirmish after another AI game (6000 frames) hash as the build before PERF-1 did in every frame")
 {
 	// Ambient movement: target idle wandering adds RNG draws and origin state,
