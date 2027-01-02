@@ -19,6 +19,7 @@
 #include "GodotDevice/GodotShaderBudget.h"
 #include "Common/MD5.h"
 #include "GameClient/GUI/ProfileSwitch.h"
+#include "GameClient/GUI/PlayerStatusInfo.h"
 #include "GameClient/ObjectShadow.h"
 #include "GameClient/InGameChat.h"
 
@@ -7851,8 +7852,7 @@ Dictionary GameWorld::get_quit_menu_context()
 }
 
 // lane HUD-5: the live facts of the Status page's rows (GUI/PlayerStatusInfo.h: RW 0x9151C3 / 0x915BF6). defeated: the const victory query (retail's vslot 0x40
-// counts its true answers, a hashed counter: the client asks the query that changes nothing); connected: a network game's peers are taken as connected (the
-// disconnect state of a peer, TheNetwork vslot 0xCC, is not read here: S-1953)
+// counts its true answers, a hashed counter: the client asks the query that changes nothing); connected: TheNetwork vslot 0xCC
 Dictionary GameWorld::get_player_status_state()
 {
 	Dictionary d;
@@ -7878,7 +7878,7 @@ Dictionary GameWorld::get_player_status_state()
 		sl["has_player"] = p != nullptr;
 		sl["defeated"] = p ? logic.victory().wouldBeDefeated(p) : false;
 		sl["observer"] = p ? p->isObserver() : false;
-		sl["connected"] = true;
+		sl["connected"] = playerStatusConnected(m_netSession ? &m_netSession->network() : nullptr, i);
 		slots.push_back(sl);
 	}
 	// lane PLATFORMICON-1: each slot's system (PlatformKind 0 .. 3: display data from the LAN lobby / the online START, none in single player)

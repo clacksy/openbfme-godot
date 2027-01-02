@@ -17,8 +17,10 @@
 //   * the row's colour extern "_level<n>.<row>_color" (RW 0x914A69): sprintf("%d") of the colour of GameSlot RW 0x801211 (RotWK only): the observer colour for an
 //     observer, the original colour for an enemy while ShowRandomColor, else the slot's colour; MultiplayerSettings::getColor(index) + 0x10.
 // INFERENCE / port: TheVictoryConditions vslot 0x40 counts every true answer in retail (a hashed counter, S-1063's family); the screen asks the const query
-// (VictoryConditions::wouldBeDefeated) so opening it never changes the state hash. The random / observer colours of MultiplayerSettings (+0x84 / +0x44) are
-// constructed in retail; their value is not read (stop S-1952): `randomColor` / `observerColor` are the host's.
+// (VictoryConditions::wouldBeDefeated) so opening it never changes the state hash.
+//   * the random / observer colours are MultiplayerSettings +0x84 / +0x44 (RW 0x78385B, BFME2 0x781373): two MultiplayerColorDefinitions that the settings' constructor
+//     (RW 0x7836C0) leaves as their own one made them, the colour (+ 0x10) 0xFFFFFFFF (RW 0x783171, BFME2 0x780C89). White.
+//   * TheNetwork vslot 0xCC (RW 0x65DCE3) of another player's slot is ConnectionManager RW 0x8D3488: false once its connection is gone, by a leave or by a drop.
 
 #pragma once
 
@@ -29,6 +31,7 @@
 #include <vector>
 
 class GameTextSource;
+class Network;
 class SkirmishSetupSource;
 
 struct PlayerStatusRow
@@ -63,8 +66,11 @@ struct PlayerStatusInput
 	PlatformKind platforms[MAX_SLOTS] = {}; ///< lane PLATFORMICON-1: each slot's player's system (display data; a computer's is None)
 	int gameMode = 2;                       ///< TheGameLogic + 0x110
 	bool showRandomPlayerTemplate = true, showRandomColor = true; ///< MultiplayerSettings (VisionSettings carries them)
-	std::uint32_t randomColor = 0xFFFFFFFFu, observerColor = 0xFFFFFFFFu; ///< MultiplayerSettings +0x84 / +0x44 colours (S-1952)
+	std::uint32_t randomColor = 0xFFFFFFFFu, observerColor = 0xFFFFFFFFu; ///< MultiplayerSettings +0x84 / +0x44 colours
 };
+
+// PlayerStatusSlotState::connected of `slot` in the game `net` runs (RW 0x65DCE3); no network, or a slot that is no network player's: true
+bool playerStatusConnected(const Network *net, int slot);
 
 // The rows of the Status page (RW 0x9151C3 + RW 0x915BF6). `setup` gives the factions' DisplayName labels and the colours; `text` the game text.
 PlayerStatusInfo makePlayerStatusInfo(const PlayerStatusInput &in, const SkirmishSetupSource &setup, const GameTextSource *text);

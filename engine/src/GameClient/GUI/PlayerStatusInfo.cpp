@@ -8,6 +8,7 @@
 #include "GameClient/GUI/GameTextSource.h"
 #include "GameClient/GUI/LoadScreenInfo.h"
 #include "GameClient/GUI/Skirmish/SkirmishSetup.h"
+#include "GameNetwork/Network.h"
 
 namespace
 {
@@ -66,6 +67,11 @@ bool colorOf(const PlayerStatusInput &in, const SkirmishSetupSource &setup, int 
 	return true;
 }
 } // namespace
+
+bool playerStatusConnected(const Network *net, int slot)
+{
+	return !net || !net->isGameSlot(slot) || net->isPlayerConnected(slot);
+}
 
 PlayerStatusInfo makePlayerStatusInfo(const PlayerStatusInput &in, const SkirmishSetupSource &setup, const GameTextSource *source)
 {
