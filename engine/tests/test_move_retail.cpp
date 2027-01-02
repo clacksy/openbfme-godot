@@ -24,6 +24,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Object/Contain/HordeContainRuntime.h"
 #include "GameLogic/Combat/CombatState.h"
+#include "GameLogic/Object/CollisionManager.h"
 #include "GameLogic/Object/Object.h"
 #include "GameLogic/Object/RetailObjectWorld.h"
 
@@ -641,6 +642,7 @@ TEST_CASE("move retail: a skirmish map's own units and hordes obey a move messag
 				(ai->curLocomotor()->getTemplate().m_surfaces & LOCOMOTORSURFACE_AIR) == 0 && ai->curLocomotor()->getTemplate().m_appearance != LOCO_SHIP &&
 				ai->curLocomotor()->getTemplate().m_appearance != LOCO_HOVER && ai->curLocomotor()->getTemplate().m_appearance != LOCO_WINGS)
 			{
+				obj->setScriptSelectable(true); // the map's animals (NATUREUNITS_KINDOF) are not SELECTABLE: an order would pass over them (RW 0x8DB103)
 				ours.push_back(obj);
 			}
 		}
@@ -829,8 +831,8 @@ TEST_CASE("move retail: two retail hordes standing 40 units apart meet in the co
 		b->setPosition(&pb);
 		testutil::completeHorde(b); // a horde makes its members where it stands (onBuildComplete, RW 0x8718ED)
 		g.logic.runLogicFrame();
-		g.ai->processCollisions();
-		const unsigned long long pairs = g.ai->collisionPairsLastFrame();
+		g.logic.collision().update();
+		const unsigned long long pairs = g.logic.collision().touchingLastUpdate();
 		g.logic.destroyObject(a);
 		g.logic.destroyObject(b);
 		g.logic.runLogicFrame();

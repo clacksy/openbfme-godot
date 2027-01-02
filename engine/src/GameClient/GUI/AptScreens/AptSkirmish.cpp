@@ -3,6 +3,7 @@
 
 #include "Common/BfmeGame.h"
 #include "GameClient/GUI/AptScreens/AptSkirmish.h"
+#include "GameClient/GUI/AptEditionRules.h"
 #include "GameClient/GUI/Skirmish/LivingWorldSetupText.h" // lane WOTR-2
 
 #include "GameClient/GUI/AptScreens/AptStats.h"
@@ -234,6 +235,7 @@ AptSkirmish::AptSkirmish(WindowManager &windows, Shell &shell, ShellEnvironment 
 			windows.note("skirmish-environment-missing", "GameTextSource: every label reads as MISSING: '<label>'");
 		}
 		m_setup = std::make_unique<SkirmishGameSetup>(*environment.skirmish, environment.gameText);
+		m_setup->setEdition(environment.edition);
 		if (environment.options)
 		{
 			m_setup->setSimulationProfile(environment.options->simulationProfile()); // lane UBER-1: the option Mode
@@ -303,28 +305,31 @@ void AptSkirmish::registerProfileCommands()
 	// RW 0x9296A3: Continue stores the movie's boolean text in Options.ini
 	// (RW 0x7B274C). The getter compares with "true" ignoring case
 	// (RW 0x6E63A0 -> 0x6E5E72) and returns "1" or "0" to the movie.
-	registerProvider("AptSkirmish::SuppressStrategicPromo", [this](const std::string &, std::string &value, bool setting) {
-		constexpr const char *key = "SuppressStrategicPromo";
-		if (!setting)
-		{
-			const bool suppressed = m_env.options ? AsciiStringUtil::compareNoCase(m_env.options->get(key), "true") == 0 : m_suppressStrategicPromo;
-			value = suppressed ? "1" : "0";
+	if (AptEditionRules::skirmishHasStrategicPromo(m_env.edition))
+	{
+		registerProvider("AptSkirmish::SuppressStrategicPromo", [this](const std::string &, std::string &value, bool setting) {
+			constexpr const char *key = "SuppressStrategicPromo";
+			if (!setting)
+			{
+				const bool suppressed = m_env.options ? AsciiStringUtil::compareNoCase(m_env.options->get(key), "true") == 0 : m_suppressStrategicPromo;
+				value = suppressed ? "1" : "0";
+				return true;
+			}
+			m_suppressStrategicPromo = value == "1" || AsciiStringUtil::compareNoCase(value, "true") == 0;
+			if (!m_env.options)
+			{
+				windows().note("options-save-failed", "SuppressStrategicPromo: no options store");
+				return true;
+			}
+			m_env.options->set(key, m_suppressStrategicPromo ? "true" : "false");
+			std::string error;
+			if (m_env.optionsFile.empty() || !m_env.options->save(m_env.optionsFile, &error))
+			{
+				windows().note("options-save-failed", m_env.optionsFile.empty() ? std::string("Options.ini: no file name") : error);
+			}
 			return true;
-		}
-		m_suppressStrategicPromo = value == "1" || AsciiStringUtil::compareNoCase(value, "true") == 0;
-		if (!m_env.options)
-		{
-			windows().note("options-save-failed", "SuppressStrategicPromo: no options store");
-			return true;
-		}
-		m_env.options->set(key, m_suppressStrategicPromo ? "true" : "false");
-		std::string error;
-		if (m_env.optionsFile.empty() || !m_env.options->save(m_env.optionsFile, &error))
-		{
-			windows().note("options-save-failed", m_env.optionsFile.empty() ? std::string("Options.ini: no file name") : error);
-		}
-		return true;
-	});
+		});
+	}
 	// lane MENU-1: RW 0x9280FD (state 8; the update makes it 9) and RW 0x9281C0 (8 or 9 -> 7). The profile page itself is Skirmish.apt's: its
 	// _open_profile loads Stats.swf into SkirmishStats once _close has closed the game setup (_root[vScreenName]); the page's contents (AptStats'
 	// registrations) are not ported [S-175]
@@ -1216,7 +1221,8 @@ bool AptSkirmish::slotGadgetsEnabled(int slot) const
 		return false;
 	}
 	// RW 0x843F6E (BFME2 0x441B15 UpdateSlot): the local slot, accepted, and the local player is not the host: every gadget off
-	if (m_setup && m_setup->network() && slot == m_setup->localSlot() && !amIHost() && slotAccepted(slot))
+	// (a setup without the Ready column, BFME1's, accepts on its own: nothing to take back first)
+	if ((setupFlags() & 0x20) && m_setup && m_setup->network() && slot == m_setup->localSlot() && !amIHost() && slotAccepted(slot))
 	{
 		return false;
 	}
@@ -1340,9 +1346,10 @@ void AptSkirmish::onKickPlayer(const std::string &)
 	windows().note("unported-command", "MpGameSetup::OnKickPlayer");
 }
 
-void AptSkirmish::onChatSend(const std::u16string &)
+bool AptSkirmish::onChatSend(const std::u16string &)
 {
 	windows().note("unported-command", "AptMpChat::Send: the skirmish lobby has no one to send to");
+	return false;
 }
 
 void AptSkirmish::initChatGadget(const std::string &name, GameWindow *window)
@@ -1464,14 +1471,35 @@ void AptSkirmish::sendChat()
 		return;
 	}
 	std::u16string text = GadgetTextEntryGetText(m_chatEntry);
-	GadgetTextEntrySetText(m_chatEntry, std::u16string());
+	const bool alwaysClears = AptEditionRules::chatEntryAlwaysClears(m_env.edition);
+	if (alwaysClears)
+	{
+		GadgetTextEntrySetText(m_chatEntry, std::u16string());
+	}
 	const std::size_t a = text.find_first_not_of(u" \t");
 	const std::size_t b = text.find_last_not_of(u" \t");
 	text = a == std::u16string::npos ? std::u16string() : text.substr(a, b - a + 1);
-	if (!text.empty())
+	if (!text.empty() && onChatSend(text) && !alwaysClears && m_chatEntry)
 	{
-		onChatSend(text);
+		GadgetTextEntrySetText(m_chatEntry, std::u16string()); // BFME2 0x9B007F: only a line that went out
 	}
+}
+
+std::u16string AptSkirmish::playerNoMapLine(const std::u16string &player, const std::string &mapName) const
+{
+	const MapCacheEntry *map = m_setup ? m_setup->findMap(mapName) : nullptr;
+	std::u16string line = fetchOrMissing(m_env.gameText, "GUI:PlayerNoMap"); // "%ls does not have the map %ls."
+	std::size_t from = 0; // behind what was put in: a player may be called "%ls"
+	for (const std::u16string &value : { player, map ? m_setup->mapBaseDisplayName(*map) : std::u16string(mapName.begin(), mapName.end()) })
+	{
+		const std::size_t at = line.find(u"%ls", from);
+		if (at != std::u16string::npos)
+		{
+			line.replace(at, 3, value);
+			from = at + value.size();
+		}
+	}
+	return line;
 }
 
 void AptSkirmish::addChatLine(const std::u16string &line, Color color)
@@ -1612,6 +1640,17 @@ void AptSkirmish::showTerritoryDescription(int region)
 bool AptSkirmish::pickStartRegion(int slot, int region)
 {
 	if (!m_setup || !regionSelectable(region) || !m_setup->setSlotStartPos(slot, region))
+	{
+		return false;
+	}
+	lobbyChanged();
+	refreshLobby();
+	return true;
+}
+
+bool AptSkirmish::setSlotPreorder(int slot, bool preorder)
+{
+	if (!m_setup || !slotGadgetsEnabled(slot) || !m_setup->setSlotPreorder(slot, preorder))
 	{
 		return false;
 	}
@@ -2059,6 +2098,11 @@ bool AptSkirmish::selectScenario(const std::string &name, bool notify)
 
 // ---- lobby ----------------------------------------------------------------------------------------------------------------------------------------
 
+std::vector<SkirmishComboEntry> AptSkirmish::playerComboEntries(int slot) const
+{
+	return mayReplacePlayer(slot) ? m_setup->slotStateEntries() : m_setup->playerEntries(slot);
+}
+
 void AptSkirmish::populateSlotGadget(int slot, Leaf leaf, GameWindow *combo)
 {
 	if (leaf == Leaf::Color)
@@ -2077,7 +2121,7 @@ void AptSkirmish::populateSlotGadget(int slot, Leaf leaf, GameWindow *combo)
 	switch (leaf)
 	{
 		case Leaf::Player:
-			fillCombo(combo, m_setup->playerEntries(slot));
+			fillCombo(combo, playerComboEntries(slot));
 			break;
 		case Leaf::PlayerTemplate:
 			fillCombo(combo, m_setup->templateEntries());
@@ -2360,13 +2404,14 @@ void AptSkirmish::refreshSlot(int slot)
 	updateReadyIcon(slot); // lane ONLINE-5: RW 0x843F6E (BFME2 0x441B15 UpdateSlot) begins with the slot's Ready box
 	if (GameWindow *combo = m_slots[slot][(int)Leaf::Player])
 	{
-		const int kind = m_setup->slotShowsName(slot) ? 1 : 0;
+		const bool named = m_setup->slotShowsName(slot);
+		const int kind = !named ? 0 : mayReplacePlayer(slot) ? 2 : 1;
 		if (m_setup->network() && m_playerComboKind[(size_t)slot] != kind)
 		{
 			// lane MP-2: a player joined or left the slot: its entries change (the name, or the slot states)
 			m_playerComboKind[(size_t)slot] = kind;
 			GadgetComboBoxReset(combo);
-			fillCombo(combo, m_setup->playerEntries(slot));
+			fillCombo(combo, playerComboEntries(slot));
 		}
 		if (m_setup->network())
 		{
@@ -2374,12 +2419,12 @@ void AptSkirmish::refreshSlot(int slot)
 			{
 				if (w)
 				{
-					w->winEnable(slotGadgetsEnabled(slot));
+					w->winEnable(slotGadgetsEnabled(slot) || (w == combo && kind == 2));
 				}
 			}
 		}
 		updatePlatformBadge(slot, combo);
-		if (kind == 1)
+		if (named)
 		{
 			// the local player: one blank entry, the player's name as the text (BFME1 refreshGameSlot: GadgetComboBoxSetText for a human slot)
 			GadgetComboBoxSetText(combo, s.name);
@@ -2507,8 +2552,9 @@ void AptSkirmish::updateMapPreview()
 		// victory type of the game info's + 0x74 index: the Rules tab's victory type row is not ported, index 0 [S-1333]) into StrategicScenarioDescription
 		if (m_scenarioDescription)
 		{
+			const int victoryType = AptEditionRules::scenarioTextShowsVictoryType(m_env.edition) ? 0 : -1; // BFME2 0x97C99E: the description alone
 			GadgetListBoxReset(m_scenarioDescription);
-			GadgetListBoxAddEntryText(m_scenarioDescription, LivingWorldSetupText::scenarioDescription(*sc, 0, m_env.gameText), 0xFFFFFFFFu, -1, -1, true);
+			GadgetListBoxAddEntryText(m_scenarioDescription, LivingWorldSetupText::scenarioDescription(*sc, victoryType, m_env.gameText), 0xFFFFFFFFu, -1, -1, true);
 		}
 		// RW 0x97759F: APT:SelectStartPoint is the fetched label in a strategic lobby (the game info's + 0x10 set), else the empty string
 		windows().setAptText("APT:SelectStartPoint", u16ToUtf8(fetchOrMissing(m_env.gameText, "APT:SelectStartPoint")));
@@ -3131,6 +3177,12 @@ void AptSkirmish::onComboSelected(GameWindow *combo)
 	}
 	const int value = itemValue(image ? GadgetImageComboBoxGetItemData(combo, selected) : GadgetComboBoxGetItemData(combo, selected));
 	const int slot = it->second.slot;
+	if (it->second.leaf == Leaf::Player && mayReplacePlayer(slot))
+	{
+		replacePlayer(slot, (SlotState)value);
+		refreshAll();
+		return;
+	}
 	if (!lobbyEditable(slot))
 	{
 		refreshAll(); // lane MP-2: a slot the local player may not change shows the model again
