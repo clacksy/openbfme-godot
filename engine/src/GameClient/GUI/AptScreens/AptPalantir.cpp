@@ -131,6 +131,7 @@ void AptPalantir::hook(const std::string &name)
 		else if (name == "OnAptInGameSpellBookShown")
 		{
 			m_spellShown = true; // RW 0x930F0F: the slot cache restarts
+			m_spellPowers = 0;
 			for (int i = 0; i < kSpellSlots; ++i)
 			{
 				m_spellState[i] = -1;
@@ -1393,6 +1394,7 @@ void AptPalantir::syncSpellBook(const std::vector<SpellSlot> &slots)
 		call(m_spellPath, "SetState", { "_show" }); // RW 0x9312DE
 		return;
 	}
+	m_spellPowers = std::min((int)slots.size(), kSpellSlots);
 	// Shared BFME2/RotWK presentation correction: compact slots move when an earlier power is acquired.
 	// Preserve the previous power identities before updating any slot, so availability flashes follow the power rather than its old screen position.
 	int previousButtons[kSpellSlots], previousStates[kSpellSlots];

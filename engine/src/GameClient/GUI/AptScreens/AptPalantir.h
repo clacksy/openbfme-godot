@@ -226,6 +226,8 @@ public:
 	// lane HOVER-1: the spell book clip's full path ("_level%d.<clip>"), "" while its movie is not loaded
 	std::string spellBookTarget() const { return m_spellPath.empty() ? std::string() : levelPrefix() + m_spellPath; }
 	bool spellBookShown() const { return m_spellShown; }
+	// the powers the spell book showed at its last update (RW 0x931584's count); 0 from Shown to the next one (RW 0x930F79 clears the banners' offsets)
+	int spellBookPowers() const { return m_spellPowers; }
 	int spellSlotState(int slot) const { return slot >= 0 && slot < kSpellSlots ? m_spellState[slot] : SPELL_UNUSED; }
 	int spellSlotButton(int slot) const { return slot >= 0 && slot < kSpellSlots ? m_spellButton[slot] : -1; } ///< lane SPELL-3: the command set index a slot shows
 	static const char *spellStateName(int state);
@@ -315,6 +317,7 @@ private:
 	class ShellServices *m_services = nullptr; // lane END-2
 	std::string m_spellPath;
 	bool m_spellShown = false;
+	int m_spellPowers = 0;
 	int m_spellState[kSpellSlots] = {};
 	int m_spellButton[kSpellSlots] = {};
 	std::string m_spellImage[kSpellSlots];

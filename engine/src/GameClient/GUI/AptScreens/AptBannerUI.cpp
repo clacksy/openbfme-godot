@@ -11,7 +11,7 @@
 #include <cstdlib>
 
 AptBannerUI::AptBannerUI(WindowManager &windows, Shell &shell, std::vector<Banner> banners, GameEdition edition)
-	: AptScreen(windows, shell, "BannerUI.apt", "AptBannerUI"), m_banners(std::move(banners))
+	: AptScreen(windows, shell, "BannerUI.apt", "AptBannerUI"), m_edition(edition), m_banners(std::move(banners))
 {
 	const size_t slots = (size_t)AptEditionRules::bannerSlots(edition);
 	if (m_banners.size() > slots)
@@ -48,7 +48,40 @@ void AptBannerUI::onInitialized()
 		}
 		windows().setAptText("APT:BannerTimer" + std::to_string(slot), "");
 	}
+	for (size_t slot = 0; slot < m_slots.size(); ++slot) // RW 0x616E8F .. 0x616EC4
+	{
+		if (m_slots[slot].xOffset != 0.0f)
+		{
+			sendXOffset(slot);
+		}
+	}
 	m_initialized = true;
+}
+
+void AptBannerUI::sendXOffset(size_t slot)
+{
+	std::string error;
+	if (!windows().invokeASAtValues(level(), "", "SetBannerXOffset", { AptValue::integer((std::int32_t)slot), AptValue::number(m_slots[slot].xOffset) }, &error))
+	{
+		windows().note("invoke-failed", "BannerUI SetBannerXOffset: " + error);
+	}
+}
+
+void AptBannerUI::setSpellBookPowers(int powers)
+{
+	const std::array<float, 4> offsets = AptEditionRules::bannerXOffsets(m_edition, powers);
+	for (size_t slot = 0; slot < m_slots.size(); ++slot)
+	{
+		if (m_slots[slot].xOffset == offsets[slot])
+		{
+			continue;
+		}
+		m_slots[slot].xOffset = offsets[slot];
+		if (m_initialized) // RW 0x616397
+		{
+			sendXOffset(slot);
+		}
+	}
 }
 
 void AptBannerUI::update(int slot, int summaryState, float progress, unsigned remainingFrames)

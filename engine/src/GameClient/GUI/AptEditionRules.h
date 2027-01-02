@@ -7,7 +7,7 @@
 //
 // Compared and the same in both games, so no row (only field offsets, vtable slots, string addresses, enum values and register choice differ):
 //   the map preview's start spots (RW 0x9770CF, BFME2 0x97DB97), AptPlayer (RW 0x624FFD, BFME2 0x625301), the command availability and the command bar
-//   but for the 33rd command set slot (RW 0x943AA0, BFME2 0x93D086), the palantir's spell book (RW 0x9312B9, BFME2 0x92A85D) but for the banner offsets (S-7951), the
+//   but for the 33rd command set slot (RW 0x943AA0, BFME2 0x93D086), the palantir's spell book (RW 0x9312B9, BFME2 0x92A85D) but for the banner offsets (bannerXOffsets), the
 //   hero's model (RW 0x9C0AEE / 0x9BF539 / 0x9BFD40, BFME2 0x9B1B5E / 0x9B07C1 / 0x9B0EE6).
 // Data decides the rest: a 33rd command, UnitCost (RW 0x943439 .. 0x943480), HistoricalScenario (RW 0x975942) and DisabledFactions (RW 0x844BD4) are INI rows BFME2's
 // own tables lack, so the INI reader refuses them on BFME2's data and those paths cannot run there.
@@ -15,6 +15,7 @@
 
 #include "Common/GameEdition.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -109,6 +110,27 @@ constexpr int bannerSlots(GameEdition e)
 	return e == GameEdition::BFME2_106 ? 2 : 4;
 }
 
+// How far each reinforcement banner stands to the right beside a spell book that shows `powers` powers: the first row whose limit the number is below (RW 0x931582 ..
+// 0x93159B with the table RW 0xC7F3B8, BFME2 0x92AB26 .. 0x92AB3F with the table BFME2 0xC6843C). BFME2 has two banners: the other two stay 0
+constexpr std::array<float, 4> bannerXOffsets(GameEdition e, int powers)
+{
+	if (e == GameEdition::BFME2_106)
+	{
+		return powers < 7 ? std::array<float, 4>{ 0.0f, 0.0f, 0.0f, 0.0f }
+			: powers < 9 ? std::array<float, 4>{ 0.0f, 60.0f, 0.0f, 0.0f }
+			: powers < 18 ? std::array<float, 4>{ 60.0f, 60.0f, 0.0f, 0.0f }
+			: powers < 20 ? std::array<float, 4>{ 60.0f, 102.0f, 0.0f, 0.0f }
+						  : std::array<float, 4>{ 102.0f, 102.0f, 0.0f, 0.0f };
+	}
+	return powers < 6 ? std::array<float, 4>{ 0.0f, 0.0f, 0.0f, 0.0f }
+		: powers < 8 ? std::array<float, 4>{ 0.0f, 0.0f, 60.0f, 0.0f }
+		: powers < 10 ? std::array<float, 4>{ 0.0f, 60.0f, 60.0f, 0.0f }
+		: powers < 16 ? std::array<float, 4>{ 60.0f, 60.0f, 60.0f, 0.0f }
+		: powers < 18 ? std::array<float, 4>{ 60.0f, 60.0f, 102.0f, 0.0f }
+		: powers < 20 ? std::array<float, 4>{ 60.0f, 102.0f, 102.0f, 0.0f }
+					  : std::array<float, 4>{ 102.0f, 102.0f, 102.0f, 0.0f };
+}
+
 // The War of the Ring map's statistics: RotWK's seventh line is the treasury's income (STRATEGICHUD:StatsTreasuryIncome, RW 0x984070 .. 0x98408B). BFME2 has no such
 // line (BFME2 0x979E82) and no such text
 constexpr bool strategicHudShowsIncome(GameEdition e)
@@ -121,7 +143,6 @@ inline std::vector<std::string> stopLines()
 {
 	return {
 		"[S-7950] War of the Ring setup: in RotWK a start region can also set the player's faction and team; the port only sets the region (BFME2 never does more)",
-		"[S-7951] War of the Ring battle: the reinforcement banners do not move aside for a long spell book",
 	};
 }
 } // namespace AptEditionRules

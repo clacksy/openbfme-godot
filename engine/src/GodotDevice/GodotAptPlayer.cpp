@@ -50,6 +50,7 @@
 #include "Common/AsciiString.h"
 #include "GameClient/GUI/AptScreens/AptStrategicConflictResults.h"
 #include "GameClient/GUI/AptScreens/AptBannerUI.h"
+#include "GameClient/GUI/AptScreens/AptPalantir.h"
 #include "GameClient/GUI/AptScreens/AptStrategicHUD.h"
 #include "GameClient/GUI/AptScreens/AptSkirmish.h"
 #include "GameClient/GUI/Gadget.h"
@@ -7574,6 +7575,10 @@ Dictionary AptMenuPlayer::banner_ui(const Dictionary &request)
 	}
 	if (kind == "sync")
 	{
+		if (const AptPalantir *palantir = dynamic_cast<const AptPalantir *>(sm.shell->findScreenByFilename("Palantir.apt")))
+		{
+			sm.banner->setSpellBookPowers(palantir->spellBookPowers()); // the banners stand beside the spell book (RW 0x931578)
+		}
 		const Array rows = request.get("rows", Array());
 		for (int i = 0; i < rows.size(); ++i)
 		{

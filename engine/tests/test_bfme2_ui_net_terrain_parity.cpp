@@ -846,10 +846,9 @@ TEST_CASE("bfme2 ui/net parity: BFME1 data keeps RotWK's rules: its edition is R
 	CHECK(timeLineValueColor(kBfme2, false) == 0xFFFFFFFFu);
 }
 
-TEST_CASE("bfme2 ui/net parity: what the port does in neither edition is a named stop (S-7950, S-7951)")
+TEST_CASE("bfme2 ui/net parity: what the port does in neither edition is a named stop (S-7950)")
 {
 	const std::vector<std::string> lines = AptEditionRules::stopLines();
-	REQUIRE(lines.size() == 2);
+	REQUIRE(lines.size() == 1);
 	CHECK(lines[0].rfind("[S-7950] ", 0) == 0);
-	CHECK(lines[1].rfind("[S-7951] ", 0) == 0);
 }
